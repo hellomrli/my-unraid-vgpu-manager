@@ -1,40 +1,20 @@
-# User guide
+# Set up and maintain virtual GPUs
 
-[Back to installation and overview](../README.md)
+[Documentation index](index.md) · [简体中文](guide.zh-CN.md)
 
-## Architecture
+## Quick start
 
-```text
-┌────────────────────────────────────────────────────────────────────┐
-│  Unraid WebUI   Settings -> Unraid vGPU Manager                    │
-│  Drivers  |  NVIDIA GPU  |  Intel SR-IOV                           │
-└───────────────┬────────────────────────────────────────────────────┘
-               │
-               ▼
-┌────────────────────────────────────────────────────────────────────┐
-│  PHP   web.php - actions.php - kernel.php                          │
-└───────────────┬────────────────────────────────────────────────────┘
-               │
-               ▼
-┌────────────────────────────────────────────────────────────────────┐
-│  Shell   rc.vgpu - common.sh - download.sh                         │
-│          update-check.sh - upgrade-check.sh                        │
-└───────────────┬────────────────────────────────────┬───────────────┘
-               │                                    │
-               ▼                                    ▼
-┌───────────────────────────┐      ┌─────────────────────────────────┐
-│  /boot/config/plugins/    │      │  GitHub Release assets          │
-│    my-unraid-vgpu-manager/│      │  my-nvidia-vgpu-driver          │
-│    packages/<kernel>/     │      │  my-i915-sriov-driver builds    │
-└───────────────┬───────────┘      └─────────────────────────────────┘
-               │
-               ▼
-┌────────────────────────────────────────────────────────────────────┐
-│  Kernel modules and vGPU devices -> VMs, Docker (--gpus all)       │
-└────────────────────────────────────────────────────────────────────┘
-```
+Open **Settings → Unraid vGPU Manager**. The page has three tabs:
 
-The page renders the interface, `kernel.php` reads the kernel staged for the next boot, and the shell layer owns everything that touches packages and modules. Packages live on the flash drive under `/boot/config/plugins/my-unraid-vgpu-manager/packages/<kernel>/`, which is what makes both boot restore and upgrade pre-staging work without re-downloading.
+| Tab | What it covers |
+|---|---|
+| Drivers | Driver status, available versions and update buttons, install and uninstall, and the scheduled check settings |
+| NVIDIA GPU | Driver series, licensing, modules, unlock, vGPU profiles, device management and VM binding |
+| Intel SR-IOV | i915/xe status, VF count, passthrough state and boot parameters |
+
+For NVIDIA, the shortest path is: install a driver on the Drivers tab, set the license server under License & Modules, add a vGPU from the profile list, then bind it to a VM. For Intel, install the driver, set the VF count, add the parameters shown on the page to your active Unraid boot entry, and pass a **VF** (never the PF) through to the VM.
+
+Only `intel_iommu=on iommu=pt` belongs in the recommended boot options. The plugin manages i915/xe `max_vfs`, `force_probe`, `xelp_enable_ccs` and i915 `enable_guc` through modprobe configuration. Remove duplicate options and both drivers from global boot blacklists, then reboot; the Intel tab reports conflicts. The opposite driver is excluded only for the managed PCI device ID, not globally unloaded or blacklisted. An i915 **first install** can defer activation when the stock driver is busy, without forcing console detachment. Updates to an enabled SR-IOV stack still abort when it is busy.
 
 ## Usage example
 
@@ -68,26 +48,6 @@ Two behaviours are worth knowing before you start:
 - A device that a running VM still holds keeps showing as occupied. Detach it from inside the VM's configuration, then shut the VM down; an attached device cannot be removed or stopped.
 - To switch the NVIDIA driver series, stop every VM and container using the GPU, select the target series under License & Modules, and use the switch button there. A plain driver update stays on the installed series.
 
-## Updates, removal and conflicts
-
-Updating and removing the plugin use the same Unraid plugin manager. Removal deletes the interface, the update hooks and the scheduled checks, and calls `rc.vgpu stop` without force-stopping a running VM; your settings and the driver caches stay on the flash drive, and a reboot unloads the drivers.
-
-Before installing a driver, uninstall other plugins managing the same stack and reboot. The manager rejects known conflicts such as Nvidia-Driver, i915-sriov and the old vgpu-driver plugin; monitoring-only plugins such as intel-gpu-top are not conflicts.
-
-## Quick start
-
-Open **Settings → Unraid vGPU Manager**. The page has three tabs:
-
-| Tab | What it covers |
-|---|---|
-| Drivers | Driver status, available versions and update buttons, install and uninstall, and the scheduled check settings |
-| NVIDIA GPU | Driver series, licensing, modules, unlock, vGPU profiles, device management and VM binding |
-| Intel SR-IOV | i915/xe status, VF count, passthrough state and boot parameters |
-
-For NVIDIA, the shortest path is: install a driver on the Drivers tab, set the license server under License & Modules, add a vGPU from the profile list, then bind it to a VM. For Intel, install the driver, set the VF count, add the parameters shown on the page to your active Unraid boot entry, and pass a **VF** (never the PF) through to the VM.
-
-Only `intel_iommu=on iommu=pt` belongs in the recommended boot options. The plugin manages i915/xe `max_vfs`, `force_probe`, `xelp_enable_ccs` and i915 `enable_guc` through modprobe configuration. Remove duplicate options and both drivers from global boot blacklists, then reboot; the Intel tab reports conflicts. The opposite driver is excluded only for the managed PCI device ID, not globally unloaded or blacklisted. An i915 **first install** can defer activation when the stock driver is busy, without forcing console detachment. Updates to an enabled SR-IOV stack still abort when it is busy.
-
 ## Choosing i915 or xe
 
 **i915 is the default and recommendation. xe is experimental.** Newer architecture or more upstream commits do not demonstrate better SR-IOV performance or stability on your hardware. Both packages come from the experimental [strongtz community port](https://github.com/strongtz/i915-sriov-dkms), not guaranteed production support. As of 2026-11-03, that port warns that its xe module does not support MTL/LNL; this is not a claim about mainline Linux xe support or a guarantee that i915 SR-IOV works on those platforms.
@@ -103,22 +63,22 @@ The legacy file name `/boot/config/modprobe.d/my-unraid-vgpu-manager-i915.conf` 
 
 Driver status compares the installed version with the available one and shows both build numbers. Enable the daily check to look for updates when the page opens, or press the check button to query immediately; a check that does not answer within 35 seconds is reported as timed out and the button comes back so you can retry.
 
+## Driver series and hardware
+
+| Series | Driver branch | When to choose it |
+|---|---|---|
+| 16.x | R535 | Pascal cards (P4, P40, P100 and similar) and any device that needs `vgpu_unlock`; the 16.x line is past end of maintenance |
+| 19.x | R580 | Newer GPUs that this branch supports; on a fresh install where the hardware appears in both lists, 19.x is the recommendation |
+
+The hardware hint comes from the PCI IDs in each branch's `vgpuConfig.xml`. It is not an NVIDIA certification or a record of testing on real hardware: newer architectures may additionally require NVIDIA SR-IOV to be enabled first, and this plugin does not run `sriov-manage` for you. Verified hardware in this repository is limited to a Tesla P4; other cards should not be assumed to work because that one does.
+
+The consumer-card unlock kernel patch is built into the 16.x series only, because its config magic is 535-specific. Upstream `vgpu_unlock` covers Maxwell, Pascal and Turing (GTX 9/10 and RTX 20 series), treats RTX 30 as experimental, and does not support RTX 40. Cards with native vGPU support, such as the P4, never need the unlock.
+
 ## Driver updates and CCS0
 
 After you confirm **Update driver**, the plugin downloads and verifies the package before identifying consumers from live VM mdev/PCI devices and Docker GPU requests, device mappings and mounts. It requests a normal VM shutdown and aborts after roughly two minutes without forcing power off. Containers use `docker stop --time 30` (Docker may kill them after that timeout). Unidentified host processes can still block module removal; the plugin does not kill them or stop the entire Docker/libvirt service. **Restart stopped VMs and containers manually afterwards**, including checking the log after a failed update. Scheduled checks and kernel pre-staging do not stop workloads.
 
 The Intel tab has a separate **CCS0 switch**, **enabled by default** for i915/xe modules that advertise `xelp_enable_ccs`. Upstream defaults may differ (i915 defaults off since `2026.09.16`). Saving preserves a queued driver switch and does not change running VF counts or stop VMs. **Reboot or successfully reload a supported driver to apply it.** Unsupported modules do not receive the unknown parameter; the preference is retained for supported versions. Remove manually configured i915/xe CCS boot options instead of maintaining a second copy.
-
-## Driver series and hardware
-
-| Series | Package version | When to choose it |
-|---|---|---|
-| 16.x | 535.309.01 | Pascal cards (P4, P40, P100 and similar) and any device that needs `vgpu_unlock`; the 16.x line is past end of maintenance |
-| 19.x | 580.178.05 | Newer GPUs that this branch supports; on a fresh install where the hardware appears in both lists, 19.x is the recommendation |
-
-The hardware hint comes from the PCI IDs in each branch's `vgpuConfig.xml`. It is not an NVIDIA certification or a record of testing on real hardware: newer architectures may additionally require NVIDIA SR-IOV to be enabled first, and this plugin does not run `sriov-manage` for you. Verified hardware in this repository is limited to a Tesla P4; other cards should not be assumed to work because that one does.
-
-The consumer-card unlock kernel patch is built into the 16.x series only, because its config magic is 535-specific. Upstream `vgpu_unlock` covers Maxwell, Pascal and Turing (GTX 9/10 and RTX 20 series), treats RTX 30 as experimental, and does not support RTX 40. Cards with native vGPU support, such as the P4, never need the unlock.
 
 ## Pre-staging drivers for an Unraid upgrade
 
@@ -145,7 +105,7 @@ NVIDIA and i915 use the full kernel version as the Release tag, for example `6.1
 
 Intel package names are `i915-sriov-<date>-<kernel>-<build>.txz` and `xe-sriov-<date>-<kernel>-<build>.txz`; caches and updates never substitute one for the other. Without a matching package for the selected kernel, selection fails safely and keeps the current driver.
 
-The Intel build repository maintains only the deduplicated union of the current official stable kernel, current official beta/RC kernel (from their release notes), and ich777's latest preparation kernel. Historical assets remain available, but older kernels outside those sources stop receiving new driver builds. On 2026-11-03 the targets are `6.18.58-Unraid` (7.3.4 and 7.4.0-rc.2) and `6.18.60-Unraid` (ich777 preparation).
+The Intel build repository maintains only the deduplicated union of the current official stable kernel, current official beta/RC kernel (from their release notes), and ich777's latest preparation kernel. Historical assets remain available, but older kernels outside those sources stop receiving new driver builds. Check the current Release assets against the full kernel version of the host rather than assuming an older version example is still a maintained target.
 
 Packages are cached at `/boot/config/plugins/my-unraid-vgpu-manager/packages/<kernel>/`. If you place a package there by hand, add its `.txz.md5` next to it (a `.txz.sha256`, if present, must match too); the plugin verifies the file by content and does not execute or trust paths taken from the checksum file. A package name has to match both the kernel and the driver series.
 
@@ -157,23 +117,11 @@ The plugin itself uses Slackware-compatible names such as `my-unraid-vgpu-manage
 
 If no package exists yet for a new kernel, build one in the driver repository. The plugin will not install a package built for a different kernel, and it does not report a failed download as an updated driver.
 
-## Development and verification
+## Updates, removal and conflicts
 
-```bash
-# Rebuild the package and refresh the .plg MD5/SHA-256 after source/version changes
-python3 scripts/build-plugin.py
+Updating and removing the plugin use the same Unraid plugin manager. Removal deletes the interface, the update hooks and the scheduled checks, and calls `rc.vgpu stop` without force-stopping a running VM; your settings and the driver caches stay on the flash drive, and a reboot unloads the drivers.
 
-# PHP / Bash / JS / JSON / XML, isolated lifecycle regressions, package consistency
-./scripts/check.sh
-
-# Browser interaction checks (needs Chrome or Chromium)
-npm ci
-python3 tests/browser_server.py
-```
-
-The checks need PHP CLI with SimpleXML, Python 3.9+, Node.js, ShellCheck, jq, bubblewrap and GNU coreutils, matching what Unraid ships. Regression tests run against an isolated filesystem with no network and no host GPU, and never invoke the host's driver management commands. The browser suite drives the same isolated filesystem over a local HTTP server and covers forms, the Unraid language handover, driver version notices, the notification entry point, the mobile layout, and the unresponsive, retry-after-timeout and late-response paths.
-
-CI runs the same commands on `ubuntu-24.04` and uploads the interface screenshots it captures as a workflow artifact.
+Before installing a driver, uninstall other plugins managing the same stack and reboot. The manager rejects known conflicts such as Nvidia-Driver, i915-sriov and the old vgpu-driver plugin; monitoring-only plugins such as intel-gpu-top are not conflicts.
 
 ## Project links
 
@@ -188,3 +136,7 @@ CI runs the same commands on `ubuntu-24.04` and uploads the interface screenshot
 ## License
 
 Released under the [GNU General Public License v3.0](../LICENSE).
+
+## Build and understand the plugin
+
+Read [Development and verification](development.md) for checks and packaging, and [Architecture](architecture.md) for boot restoration and the cache model.
