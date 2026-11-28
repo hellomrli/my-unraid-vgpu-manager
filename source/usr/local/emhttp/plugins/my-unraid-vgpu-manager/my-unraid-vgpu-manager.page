@@ -69,6 +69,7 @@ $intel_pf_driver = $intel_base ? basename((string)@readlink("$intel_base/driver"
 $intel_loaded = in_array($intel_pf_driver, ['i915','xe'], true) && is_dir("/sys/module/$intel_pf_driver");
 $intel_sriov = $intel_loaded && is_file("/sys/module/$intel_pf_driver/parameters/max_vfs");
 $intel_loaded_v = $intel_loaded ? $intel_pf_driver.' '.vgpu_read("/sys/module/$intel_pf_driver/version") : '';
+$intel_ccs_current = $intel_loaded ? vgpu_read("/sys/module/$intel_pf_driver/parameters/xelp_enable_ccs") : '';
 $intel_vfs = $intel_base ? vgpu_read("$intel_base/sriov_numvfs") : '';
 $intel_total = $intel_base ? vgpu_read("$intel_base/sriov_totalvfs") : '';
 $vf_list = [];
@@ -113,6 +114,7 @@ $labels = [];
 $update_warning = 'Update this driver? Related GPU VMs and containers will be stopped. VM shutdown timeout aborts the update; Docker may kill containers after 30 seconds. Restart workloads manually afterwards.';
 $labels[$update_warning] = vgpu_t($update_warning);
 foreach (['Preparing Intel driver switch', 'Cancelling Intel driver switch',
+    'Try updating the current Intel driver without rebooting? Related GPU VMs and containers will be stopped. VM shutdown timeout aborts the update; Docker may kill containers after 30 seconds. A busy host console will not be detached. Restart workloads manually afterwards.',
     'Use {driver} after reboot? i915 is recommended; xe is experimental. This only stages a verified package and does not stop running GPU workloads. Check guest compatibility before rebooting.',
     'Uninstall Intel SR-IOV? Stop VMs using its VFs first.'] as $label) $labels[$label] = vgpu_t($label);
 foreach (['Profile','Type','Framebuffer','Displays','Max resolution','FRL','Free','No profiles are available on this GPU.','Select a profile first.','Remove this vGPU? Detach it from VMs first.','Stop GPU workloads before restarting NVIDIA services. Continue?','Uninstall NVIDIA? Stop GPU VMs and containers first.','Uninstall Intel i915 SR-IOV? Stop VMs using its VFs first.','Detach this vGPU from {vm}? Cold-start the VM to release it.','Copied.','Copy failed. Select and copy the XML manually.','The request failed. Refresh the page and check the result before retrying.','Enter a full Unraid kernel release, for example 6.18.47-Unraid.','Installing NVIDIA driver','Updating NVIDIA driver','Uninstalling NVIDIA driver','Restarting NVIDIA services','Installing Intel driver','Updating Intel driver','Uninstalling Intel driver','Preparing drivers for the next kernel', 'Checking for driver updates…', 'Could not check driver updates. Try again.', 'Driver update check timed out. Try again.', 'Another driver update check is running. Try again shortly.', 'Update check failed. Try again.', 'The page token expired. Refresh the page and try again.'] as $label) $labels[$label] = vgpu_t($label);
@@ -386,7 +388,7 @@ foreach (['Profile','Type','Framebuffer','Displays','Max resolution','FRL','Free
           <option value="false" <?= vgpu_setting('intel_xelp_enable_ccs', 'true') === 'false' ? 'selected' : '' ?>><?= vgpu_e('Disabled') ?></option>
           <option value="true" <?= vgpu_setting('intel_xelp_enable_ccs', 'true') !== 'false' ? 'selected' : '' ?>><?= vgpu_e('Enabled') ?></option>
         </select></td></tr>
-        <tr><td><?= vgpu_e('Current CCS0 parameter') ?>:</td><td><?= vgpu_h($intel_loaded ? (vgpu_read("/sys/module/$intel_pf_driver/parameters/xelp_enable_ccs") ?: '—') : '—') ?></td></tr>
+        <tr><td><?= vgpu_e('Current CCS0 parameter') ?>:</td><td><?= vgpu_h($intel_ccs_current !== '' ? $intel_ccs_current : '—') ?></td></tr>
         <tr><td></td><td><button type="submit"><?= vgpu_e('Save CCS setting') ?></button></td></tr>
       </table>
     </form>

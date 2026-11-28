@@ -44,7 +44,11 @@ const {chromium} = require(process.env.PLAYWRIGHT_CORE || 'playwright-core');
     await page.locator('#driver-status-panel [data-update-button="nvidia"]').click();
     let popup=await page.evaluate(() => window.__openBoxCalls.at(-1));
     assert.ok(popup[0].includes('update_driver&arg2=16&arg3=latest'));
-    page.once('dialog', async dialog => { assert.match(dialog.message(), /30 秒/); await dialog.accept(); });
+    page.once('dialog', async dialog => {
+      assert.match(dialog.message(), /不重启 NAS/);
+      assert.match(dialog.message(), /30 秒/);
+      await dialog.accept();
+    });
     await page.locator('#driver-status-panel [data-update-button="i915"]').click();
     popup=await page.evaluate(() => window.__openBoxCalls.at(-1));
     assert.ok(popup[0].endsWith('&arg1=update_intel'));

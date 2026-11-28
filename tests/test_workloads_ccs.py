@@ -60,17 +60,53 @@ class UpdateWorkloadsAndCCS(unittest.TestCase):
         self.container(); self.box.state['fail_docker_stop'] = True; self.box.write_state()
         self.assertNotEqual(self.workloads().returncode, 0)
 
-    def test_nvidia_update_stops_workloads_before_installing(self):
-        self.box.gpu(); self.vm(); self.container()
-        old = self.box.package(); self.box.installed(old)
-        self.box.package(build=2, remote=True)
-        self.box.settings(nvidia_installed='true'); self.box.write_state()
-        self.assertOK(self.box.helper('exec.sh', 'update_driver', '16', 'latest'))
+    def nvidia_live_upgrade(self, series, previous, target):
+        self.box.gpu(device='0x1eb8'); self.vm(); self.container()
+        self.box.installed(self.box.package(version=previous))
+        new = self.box.package(version=target, remote=True)
+        self.box.settings(nvidia_installed='true', nvidia_series=series)
+        self.box.state['unload_busy_attempts'] = {'nvidia_uvm': 2}
+        self.box.write_state()
+        self.assertOK(self.box.run('modprobe', 'nvidia', 'nvidia_uvm'))
+        boot_id = self.box.root / 'boot_id'
+        before = boot_id.read_text()
+        result = self.box.helper('exec.sh', 'update_driver', series, 'latest')
+        self.assertOK(result)
+        self.assertIn('已在线生效', result.stdout)
         events = self.box.events()
-        stop = next(i for i, e in enumerate(events) if e[0] == 'docker' and e[1][0] == 'stop')
-        install = next(i for i, e in enumerate(events) if e[0] == 'upgradepkg')
-        self.assertLess(stop, install)
-        self.assertEqual(self.box.read_state()['vms']['GPU VM']['state'], 'shut off')
+        stop = next(index for index, event in enumerate(events) if event[0] == 'docker' and event[1][0] == 'stop')
+        install = next(index for index, event in enumerate(events) if event[0] == 'upgradepkg')
+        remove = ['modprobe', ['-r', 'nvidia_uvm']]
+        self.assertEqual(events.count(remove), 3)
+        self.assertLess(stop, events.index(remove))
+        self.assertLess(events.index(['modprobe', ['-r', 'nvidia']]), install)
+        self.assertEqual(self.box.read_settings()['nvidia_package'], new)
+        self.assertEqual((self.box.root / 'sys/module/nvidia/version').read_text(), target)
+        self.assertEqual(boot_id.read_text(), before)
+        state = self.box.read_state()
+        self.assertEqual(state['vms']['GPU VM']['state'], 'shut off')
+        self.assertFalse(state['containers']['gpu']['State']['Running'])
+        self.assertTrue({'nvidia-vgpud', 'nvidia-vgpu-mgr'}.issubset(state['processes']))
+
+    def test_nvidia_16_live_update(self):
+        self.nvidia_live_upgrade('16', '535.309.01', '535.310.00')
+
+    def test_nvidia_19_live_update(self):
+        self.nvidia_live_upgrade('19', '580.178.05', '580.180.01')
+
+    def test_nvidia_mismatched_loaded_version_never_reports_activation(self):
+        self.box.gpu()
+        self.box.installed(self.box.package())
+        self.box.package(version='535.310.00', remote=True)
+        self.box.settings(nvidia_installed='true')
+        self.box.state['load_version_override'] = '535.309.01'
+        self.box.write_state()
+        result = self.box.helper('exec.sh', 'update_driver', '16', 'latest')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('运行中 535.309.01', result.stdout)
+        self.assertNotIn('已在线生效', result.stdout)
+        self.assertFalse(self.box.events('nvidia-vgpud'))
+        self.assertFalse(self.box.events('nvidia-vgpu-mgr'))
 
     def test_bad_package_never_stops_workloads(self):
         self.vm(); self.container(); self.box.write_state()
@@ -101,6 +137,23 @@ class UpdateWorkloadsAndCCS(unittest.TestCase):
         self.assertOK(self.box.rc('nvidia_update', '', 'stop-workloads'))
         self.assertFalse(self.box.events('docker'))
         self.assertTrue(self.box.read_state()['containers']['gpu']['State']['Running'])
+
+    def test_intel_live_rendernode_stops_only_matching_vms(self):
+        self.box.gpu('intel')
+        self.socket('var/run/libvirt/libvirt-sock')
+        drm = self.box.root / 'sys/class/drm/renderD128'
+        drm.mkdir(parents=True)
+        (drm / 'device').symlink_to('/sys/bus/pci/devices/0000:03:00.0')
+        for name, devices in {
+                'egl': '<graphics type="egl-headless"><gl rendernode="/dev/dri/renderD128"/></graphics>',
+                'virtio': '<video><model><acceleration accel3d="yes" rendernode="/dev/dri/renderD128"/></model></video>',
+                'off': '<graphics type="spice"><gl enable="no" rendernode="/dev/dri/renderD128"/></graphics>',
+                'other': '<graphics type="egl-headless"><gl rendernode="/dev/dri/renderD129"/></graphics>'}.items():
+            self.box.state['vms'][name] = {'state': 'running', 'active': '<domain><devices>' + devices + '</devices></domain>'}
+        self.box.write_state()
+        self.assertOK(self.box.run('php', BASE + '/include/workloads.php', 'intel', '0000:03:00.0'))
+        vms = self.box.read_state()['vms']
+        self.assertEqual({name for name in vms if vms[name]['state'] == 'shut off'}, {'egl', 'virtio'})
 
     def test_remaining_module_occupancy_blocks_install(self):
         self.box.gpu(); self.container()

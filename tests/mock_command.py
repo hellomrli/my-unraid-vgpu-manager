@@ -113,6 +113,10 @@ if command in ('modprobe', 'rmmod'):
     for name in names:
         target = module(name)
         if removing:
+            transient = state.get('unload_busy_attempts', {})
+            if transient.get(name, 0) > 0:
+                transient[name] -= 1
+                finish(1, 'simulated module reference')
             if state.get('module_busy') and name in ('nvidia', 'i915', 'xe'):
                 finish(1, 'simulated module is in use')
             if target.exists(): shutil.rmtree(target)
@@ -123,11 +127,11 @@ if command in ('modprobe', 'rmmod'):
         else:
             if name in state.get('fail_modprobe', []): finish(1, 'simulated module load failure')
             target.mkdir(parents=True, exist_ok=True)
-            if name == 'nvidia': (target / 'version').write_text(state.get('nvidia_disk_version', '535.309.01'))
+            if name == 'nvidia': (target / 'version').write_text(state.get('load_version_override') or state.get('nvidia_disk_version', '535.309.01'))
             if name in ('i915','xe'):
                 (target / 'parameters').mkdir(exist_ok=True)
                 (target / 'parameters/max_vfs').write_text('7')
-                (target / 'version').write_text(state.get('xe_disk_version' if name == 'xe' else 'intel_disk_version','mock-sriov'))
+                (target / 'version').write_text(state.get('load_version_override') or state.get('xe_disk_version' if name == 'xe' else 'intel_disk_version','mock-sriov'))
                 for dev in sorted(Path('/sys/bus/pci/devices').iterdir()):
                     if not (dev/'sriov_totalvfs').exists() or (dev/'driver').is_symlink(): continue
                     Path('/sys/bus/pci/drivers',name).mkdir(exist_ok=True)
@@ -148,7 +152,10 @@ if command in ('nvidia-vgpud', 'nvidia-vgpu-mgr', 'nvidia-gridd'):
         for fd in (0, 1, 2, 9)}
     finish()
 if command == 'fuser':
-    finish(0 if state.get('vf_busy') else 1)
+    clients = state.get('node_clients', {})
+    matches = [path for path in args if path in clients]
+    finish(0 if matches or state.get('vf_busy') else 1,
+           '\n'.join(f'{path}: {clients[path]}' for path in matches) if '-v' in args else '')
 if command == 'lspci':
     finish(output=state.get('gpu_name', '0000:01:00.0 VGA compatible controller: NVIDIA Tesla P4'))
 if command == 'virsh':

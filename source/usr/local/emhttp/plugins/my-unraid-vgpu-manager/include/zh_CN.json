@@ -1,5 +1,6 @@
 {
   "Update this driver? Related GPU VMs and containers will be stopped. VM shutdown timeout aborts the update; Docker may kill containers after 30 seconds. Restart workloads manually afterwards.": "更新此驱动？将停止相关 GPU 虚拟机和容器。虚拟机关机超时则中止更新；Docker 可能在 30 秒后强制停止容器。完成后请手动启动这些工作负载。",
+  "Try updating the current Intel driver without rebooting? Related GPU VMs and containers will be stopped. VM shutdown timeout aborts the update; Docker may kill containers after 30 seconds. A busy host console will not be detached. Restart workloads manually afterwards.": "尝试不重启 NAS 在线更新当前 Intel 驱动？将停止相关 GPU 虚拟机和容器。虚拟机关机超时则中止；Docker 可能在 30 秒后强制停止容器。不会强制解绑本地显示控制台。完成后请手动启动工作负载。",
   "Enable CCS0": "启用 CCS0",
   "Disabled": "已禁用",
   "Current CCS0 parameter": "当前 CCS0 参数",

@@ -232,7 +232,7 @@
     install_intel: ['Installing Intel driver'],
     switch_intel: ['Preparing Intel driver switch'],
     cancel_intel_switch: ['Cancelling Intel driver switch'],
-    update_intel: ['Updating Intel driver', 'Update this driver? Related GPU VMs and containers will be stopped. VM shutdown timeout aborts the update; Docker may kill containers after 30 seconds. Restart workloads manually afterwards.'],
+    update_intel: ['Updating Intel driver', 'Try updating the current Intel driver without rebooting? Related GPU VMs and containers will be stopped. VM shutdown timeout aborts the update; Docker may kill containers after 30 seconds. A busy host console will not be detached. Restart workloads manually afterwards.'],
     uninstall_intel: ['Uninstalling Intel driver', 'Uninstall Intel SR-IOV? Stop VMs using its VFs first.'],
     prepare_kernel: ['Preparing drivers for the next kernel']
   };

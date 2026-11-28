@@ -43,6 +43,7 @@ UNLOCK_LIB="/usr/local/lib/libvgpu_unlock_rs.so"
 XML_OVERRIDE="${USERCFG}/vgpuConfig.xml"
 XML_TARGET="/usr/share/nvidia/vgpu/vgpuConfig.xml"
 TYPES_TIMEOUT=60
+GPU_RELEASE_RETRIES=5
 
 log() {
   logger -t "${PLUGIN}" -- "$*"
@@ -254,13 +255,11 @@ nvidia_loaded() {
 
 # Unload the whole nvidia driver stack.
 unload_nvidia_stack() {
-  modprobe -q -r nvidia_peermem 2>/dev/null
-  modprobe -q -r nvidia_vgpu_vfio
-  modprobe -q -r nvidia_drm
-  modprobe -q -r nvidia_modeset
-  modprobe -q -r nvidia_uvm
-  rmmod nvidia 2>/dev/null
-  ! nvidia_loaded
+  local module
+  for module in nvidia_peermem nvidia_vgpu_vfio nvidia_drm nvidia_modeset nvidia_uvm nvidia; do
+    remove_gpu_module "$module" "${1:-0}" || return 1
+  done
+  return 0
 }
 
 # The vGPU *type* list is latched into the RM inside nvidia.ko the first time
@@ -634,6 +633,7 @@ nvidia_install_pkg() {
 }
 
 nvidia_do_start() {
+  local expected="${2:-}" active disk
   check_conflicting_plugins nvidia || return 1
   [ -n "$(installed_version)" ] || { log "ERROR: no NVIDIA module installed for $KERNEL_V"; return 1; }
   if [ -z "$(nvidia_gpu_ids)" ]; then
@@ -642,6 +642,13 @@ nvidia_do_start() {
   fi
   nvidia_setup_config || return 1
   nvidia_load_modules || return 1
+  if [ -n "$expected" ]; then
+    active="$(loaded_version)"; disk="$(installed_version)"
+    if [ "$active" != "$expected" ] || [ "$disk" != "$expected" ]; then
+      log "$(bilingual "ERROR: NVIDIA activation not verified (expected $expected; loaded ${active:-?}; on disk ${disk:-?}). Keep GPU workloads stopped." "错误：未确认新版 NVIDIA 驱动已生效（目标 $expected，运行中 ${active:-?}，磁盘 ${disk:-?}）。请暂勿启动 GPU 工作负载。")"
+      return 1
+    fi
+  fi
   nvidia_setup_docker || return 1
   nvidia_apply_license "${1:-online}" || log "WARNING: license settings could not be applied; check the license server"
   if ! pgrep -x nvidia-vgpud >/dev/null || ! pgrep -x nvidia-vgpu-mgr >/dev/null; then
@@ -660,28 +667,30 @@ stop_update_workloads() {
     done
   else
     while IFS= read -r pci; do [ -z "$pci" ] || devices+=("$pci"); done < <(intel_pf_pci; intel_vfs_pci)
-    for pci in "/sys/bus/pci/drivers/$(intel_driver)"/????:??:??.?; do
-      [ ! -e "$pci" ] || devices+=("${pci##*/}")
-    done
   fi
   php "$EMHTTP/include/workloads.php" "$stack" "${devices[@]}"
 }
 
 nvidia_do_update() {
-  local pkg="${1:-$(pkg_file)}" new
+  local pkg="${1:-$(pkg_file)}" new expected retries=0
   check_conflicting_plugins nvidia || return 1
   package_matches "${pkg##*/}" nvidia "$KERNEL_V" && package_ok "$pkg" || { log "ERROR: no verified NVIDIA package for $KERNEL_V"; return 1; }
   new="${pkg##*/}"
-  if [ "$(installed_package nvidia)" = "$new" ] && [ "$(loaded_version)" = "$(installed_version)" ]; then
+  expected="${new#nvidia-}"; expected="${expected%%-*}"
+  if [ "$(installed_package nvidia)" = "$new" ] && [ "$(loaded_version)" = "$expected" ] && [ "$(installed_version)" = "$expected" ]; then
     log "NVIDIA package $new is already installed and loaded"
     nvidia_do_start
     return $?
   fi
-  if [ "${2:-}" = stop-workloads ]; then stop_update_workloads nvidia || return 1; fi
+  tar -tJf "$pkg" >/dev/null 2>&1 || { log "ERROR: invalid package archive: $new"; return 1; }
+  if [ "${2:-}" = stop-workloads ]; then
+    stop_update_workloads nvidia || return 1
+    retries="$GPU_RELEASE_RETRIES"
+  fi
   nvidia_stop_devices || return 1
   daemons_stop
-  if ! unload_nvidia_stack; then
-    log "ERROR: NVIDIA is in use. Stop GPU VMs/containers and retry the update."
+  if ! unload_nvidia_stack "$retries"; then
+    if [ "$retries" = 0 ]; then log 'ERROR: NVIDIA is in use. Stop GPU VMs/containers and retry the update.'; fi
     nvidia_do_start || true
     return 1
   fi
@@ -689,9 +698,11 @@ nvidia_do_update() {
     nvidia_do_start || true
     return 1
   fi
+  nvidia_do_start online "$expected" || return 1
   prune_cache "$KERNEL_V" "$pkg" || log "WARNING: could not prune the driver cache"
-  nvidia_do_start || return 1
-  log "NVIDIA package $new installed and running"
+  if [ "$(loaded_version)" = "$expected" ]; then
+    log "$(bilingual "NVIDIA $new is active; no host reboot is needed. Restart stopped workloads manually." "NVIDIA $new 已在线生效，无需重启宿主机。请手动启动已停止的工作负载。")"
+  fi
 }
 
 # With several Intel GPUs (for example an iGPU and an Arc card), manage the one
@@ -728,7 +739,7 @@ intel_other_gpus_bound() {
   for dev in "/sys/bus/pci/drivers/$driver"/????:??:??.?; do
     [ -e "$dev" ] || continue
     [ "${dev##*/}" = "$pf" ] && continue
-    [ ! -L "$dev/physfn" ] || continue
+    if [ -L "$dev/physfn" ] && [ "$(basename "$(readlink -f "$dev/physfn")")" = "$pf" ]; then continue; fi
     return 0
   done
   return 1
@@ -772,25 +783,52 @@ intel_vfs_total() {
   [ -n "${base}" ] && cat "${base}/sriov_totalvfs" 2>/dev/null
 }
 
-# write VF count to sysfs (hot-plug, no reboot needed if module already has VFs enabled)
-intel_vfs_idle() {
+intel_vfio_nodes() {
   local vf group node
-  command -v fuser >/dev/null || { log "ERROR: fuser is required to check whether Intel VFs are in use"; return 1; }
   for vf in $(intel_vfs_pci); do
-    group="$(readlink -f "/sys/bus/pci/devices/$vf/iommu_group")"
-    if [ -n "$group" ] && fuser -s "/dev/vfio/${group##*/}" 2>/dev/null; then
-      log "ERROR: Intel VF $vf is in use. Shut down its VM first."
-      return 1
+    if [ -L "/sys/bus/pci/devices/$vf/iommu_group" ]; then
+      group="$(readlink -f "/sys/bus/pci/devices/$vf/iommu_group")"
+      [ -z "$group" ] || printf '/dev/vfio/%s\n' "${group##*/}"
     fi
     for node in "/sys/bus/pci/devices/$vf/vfio-dev"/*; do
-      [ -e "$node" ] || continue
-      if fuser -s "/dev/vfio/devices/${node##*/}" 2>/dev/null; then
-        log "ERROR: Intel VF $vf is in use. Shut down its VM first."
-        return 1
-      fi
+      [ ! -e "$node" ] || printf '/dev/vfio/devices/%s\n' "${node##*/}"
     done
   done
 }
+
+intel_drm_nodes() {
+  local pf drm pci parent
+  pf="$(intel_pf_pci)" || return 1
+  for drm in /sys/class/drm/*; do
+    [[ "${drm##*/}" =~ ^(card|renderD)[0-9]+$ ]] || continue
+    pci="$(readlink -f "$drm/device")" || continue
+    if [ "${pci##*/}" != "$pf" ]; then
+      parent="$(readlink -f "$pci/physfn")" || continue
+      [ "${parent##*/}" = "$pf" ] || continue
+    fi
+    printf '/dev/dri/%s\n' "${drm##*/}"
+  done
+}
+
+intel_wait_clients() {
+  local retries="$1" attempt
+  local -a nodes
+  command -v fuser >/dev/null || { log 'ERROR: fuser is required to check Intel GPU clients'; return 1; }
+  mapfile -t nodes
+  [ "${#nodes[@]}" -gt 0 ] || return 0
+  for ((attempt=0; attempt<=retries; attempt++)); do
+    fuser -s "${nodes[@]}" 2>/dev/null || return 0
+    if [ "$attempt" -lt "$retries" ]; then
+      if [ "$attempt" = 0 ]; then log "$(bilingual "Waiting up to $retries seconds for Intel GPU clients to exit." "正在等待 Intel GPU 客户端退出，最多 $retries 秒。")"; fi
+      sleep 1
+    fi
+  done
+  log "$(bilingual 'ERROR: Intel GPU devices are still open. Stop the listed clients normally, then retry.' '错误：Intel GPU 设备仍被占用。请正常停止下列进程或虚拟机后再重试。')"
+  fuser -v "${nodes[@]}" 2>&1
+  return 1
+}
+
+intel_vfs_idle() { intel_wait_clients 0 < <(intel_vfio_nodes); }
 
 intel_set_vfs() {
   local num="$1" persist="${2:-save}" base total current
@@ -804,15 +842,15 @@ intel_set_vfs() {
   if [ "$current" != "$num" ]; then
     intel_vfs_idle || return 1
     if [ "$current" != 0 ]; then
-      echo 0 > "$base/sriov_numvfs" || { log "ERROR: could not disable existing VFs"; return 1; }
+      echo 0 > "$base/sriov_numvfs" && [ "$(cat "$base/sriov_numvfs")" = 0 ] || { log "ERROR: could not disable existing VFs"; return 1; }
     fi
-    if ! echo "$num" > "$base/sriov_numvfs"; then
+    if [ "$num" != 0 ] && { ! echo "$num" > "$base/sriov_numvfs" || [ "$(cat "$base/sriov_numvfs")" != "$num" ]; }; then
       log "ERROR: could not set VF count to $num"
       echo "$current" > "$base/sriov_numvfs" 2>/dev/null || true
       return 1
     fi
   fi
-  intel_bind_all_vfio || return 1
+  [ "$num" = 0 ] || intel_bind_all_vfio || return 1
   if [ "$persist" = save ]; then
     set_setting intel_vf_number "$num" || return 1
     if [ "$(setting intel_installed)" = true ]; then intel_write_config || return 1; fi
@@ -982,7 +1020,7 @@ intel_load_module() {
     sleep 3
   fi
   [ -f "/sys/module/$driver/parameters/max_vfs" ] || { log "ERROR: loaded $driver is not the SR-IOV module"; return 1; }
-  if intel_has_gpu; then intel_set_vfs "$max_vfs" nosave || return 1; fi
+  if intel_has_gpu; then intel_set_vfs "${2:-$max_vfs}" nosave || return 1; fi
   return 0
 }
 
@@ -1072,11 +1110,12 @@ nvidia_do_uninstall() {
   log "NVIDIA vGPU driver disabled and uninstalled"
 }
 
-intel_unload_stack() {
-  local driver="${1:-$(intel_driver)}" owner other
+intel_unload_guard() {
+  local driver="$1" owner other
   valid_intel_driver "$driver" || return 1
   owner="$(intel_pf_driver)"
   if [ -n "$owner" ] && [ "$owner" != "$driver" ]; then
+    log "Intel PF is bound to $owner, not $driver; leaving it attached"
     intel_vfs_idle || return 1
     return 2
   fi
@@ -1089,16 +1128,39 @@ intel_unload_stack() {
     log 'ERROR: another SR-IOV driver uses the shared compatibility module; reboot before changing packages'
     return 1
   fi
-  if [ -n "$(intel_vfs_total)" ]; then intel_set_vfs 0 nosave || return 1; fi
-  if [ -d "/sys/module/$driver" ]; then
-    if ! modprobe -r "$driver"; then
-      if [ ! -f "/sys/module/$driver/parameters/max_vfs" ]; then return 2; fi
-      log "ERROR: Intel GPU is in use; stop its VMs/containers before changing the driver"
-      return 1
-    fi
-  fi
-  if [ -d /sys/module/intel_sriov_compat ]; then modprobe -r intel_sriov_compat || return 1; fi
   return 0
+}
+
+remove_gpu_module() {
+  local module="$1" retries="$2" attempt detail holder refs
+  local -a holders=()
+  for ((attempt=0; attempt<=retries; attempt++)); do
+    [ -d "/sys/module/$module" ] || return 0
+    detail="$(modprobe -r "$module" 2>&1)"
+    [ -d "/sys/module/$module" ] || return 0
+    if [ "$attempt" -lt "$retries" ]; then
+      if [ "$attempt" = 0 ]; then log "$(bilingual "Waiting for $module references to clear; retrying for $retries seconds." "正在等待 $module 引用释放，将在 $retries 秒内重试。")"; fi
+      sleep 1
+    fi
+  done
+  [ -z "$detail" ] || log "$detail"
+  if [ "$retries" -gt 0 ]; then
+    refs="$(cat "/sys/module/$module/refcnt" 2>/dev/null)"
+    for holder in "/sys/module/$module/holders/"*; do [ ! -e "$holder" ] || holders+=("${holder##*/}"); done
+    log "$(bilingual "ERROR: $module is still loaded (refs: ${refs:-?}; holders: ${holders[*]:-—}). No new package was installed. Check GPU monitors or the host display; retry after release or reboot in a maintenance window." "错误：$module 仍在使用（引用数：${refs:-?}；依赖模块：${holders[*]:-—}）。未安装新包。请检查 GPU 监控或本机显示，释放占用后重试，或安排维护重启。")"
+  fi
+  return 1
+}
+
+intel_unload_stack() {
+  local driver="${1:-$(intel_driver)}" retries="${2:-0}"
+  intel_unload_guard "$driver" || return $?
+  if [ -n "$(intel_vfs_total)" ]; then intel_set_vfs 0 nosave || return 1; fi
+  if ! remove_gpu_module "$driver" "$retries"; then
+    [ -f "/sys/module/$driver/parameters/max_vfs" ] || return 2
+    return 1
+  fi
+  remove_gpu_module intel_sriov_compat "$retries"
 }
 
 intel_queue_switch() (
@@ -1203,6 +1265,75 @@ intel_apply_switch() {
   log "Intel $driver SR-IOV selection activated after reboot"
 }
 
+intel_module_matches_disk() {
+  local driver="$1" field loaded disk
+  [ -f "/sys/module/$driver/parameters/max_vfs" ] || return 1
+  for field in version srcversion; do
+    loaded="$(cat "/sys/module/$driver/$field" 2>/dev/null)"
+    [ -n "$loaded" ] || continue
+    disk="$(modinfo -F "$field" "$driver")" && [ "$loaded" = "$disk" ] || return 1
+  done
+  return 0
+}
+
+intel_recover_live_vfs() {
+  local driver="$1" count="$2"
+  [ -n "$count" ] || return 0
+  if [ -f "/sys/module/$driver/parameters/max_vfs" ] && [ "$(intel_vfs_num)" = "$count" ]; then return 0; fi
+  log "$(bilingual "Restoring the previous $driver runtime with $count VFs, not activating the update." "正在恢复原有 $driver 和 $count 个 VF，这不是在激活新版驱动。")"
+  if [ -f "/sys/module/$driver/parameters/max_vfs" ]; then
+    intel_set_vfs "$count" nosave && return 0
+  else
+    intel_load_module "$driver" "$count" && return 0
+  fi
+  log "$(bilingual "ERROR: could not restore $count VFs on $driver; check the Intel tab before restarting workloads." "错误：未能在 $driver 上恢复原有的 $count 个 VF，启动工作负载前请检查 Intel 页面。")"
+  return 1
+}
+
+intel_update_live() {
+  local driver="$1" pkg="$2" current="$3" before='' pf vf owner other name="${2##*/}"
+  [ "$(setting intel_installed)" = true ] || { log 'ERROR: Intel is not enabled'; return 1; }
+  pf="$(intel_pf_pci)"
+  other=xe; [ "$driver" != xe ] || other=i915
+  [ -z "$(installed_package "$other")" ] || { log "ERROR: $other is installed; reboot to change Intel drivers"; return 1; }
+  if [ "$current" = "$name" ] && [ "$(intel_pf_driver)" = "$driver" ] && intel_module_matches_disk "$driver"; then
+    log "Intel package $name is already installed and loaded"
+    return 0
+  fi
+  tar -tJf "$pkg" >/dev/null 2>&1 || { log "ERROR: invalid package archive: $name"; return 1; }
+  intel_unload_guard "$driver" || return 1
+  for vf in $(intel_vfs_pci); do
+    owner="$(readlink "/sys/bus/pci/devices/$vf/driver")"
+    if [ "${owner##*/}" != vfio-pci ]; then
+      log "$(bilingual "ERROR: VF $vf is not bound to vfio-pci. Live update would change its binding; use a maintenance reboot instead." "错误：VF $vf 未绑定到 vfio-pci。在线更新会改变其绑定，请改为维护时重启。")"
+      return 1
+    fi
+  done
+  stop_update_workloads intel || return 1
+  intel_wait_clients "$GPU_RELEASE_RETRIES" < <(intel_vfio_nodes; intel_drm_nodes) || return 1
+  if [ -f "/sys/module/$driver/parameters/max_vfs" ] && [ -n "$pf" ]; then
+    before="$(intel_vfs_num)"
+    [[ "$before" =~ ^[0-9]{1,2}$ ]] || { log 'ERROR: cannot snapshot the active Intel VF count'; return 1; }
+  fi
+  if ! intel_unload_stack "$driver" "$GPU_RELEASE_RETRIES"; then
+    intel_recover_live_vfs "$driver" "$before"
+    return 1
+  fi
+  if [ "$current" != "$name" ] && ! intel_install_pkg "$pkg" "$driver"; then
+    if [ -n "$current" ] && [ "$(installed_package "$driver")" = "$current" ]; then intel_recover_live_vfs "$driver" "$before"; fi
+    return 1
+  fi
+  intel_do_ensure || return 1
+  if [ -n "$pf" ]; then
+    if [ "$(intel_pf_pci)" != "$pf" ] || [ "$(intel_pf_driver)" != "$driver" ] || ! intel_module_matches_disk "$driver"; then
+      log "$(bilingual 'ERROR: Intel package is on disk, but activation could not be verified. Keep GPU workloads stopped and check the Intel tab.' '错误：Intel 驱动包已安装到磁盘，但未能确认新模块已生效。请保持 GPU 工作负载停止，检查 Intel 页面。')"
+      return 1
+    fi
+    log "$(bilingual "Intel $name is active; no host reboot is needed. Restart stopped workloads manually." "Intel $name 已在线生效，无需重启宿主机。请手动启动已停止的工作负载。")"
+  fi
+  prune_cache "$KERNEL_V" "$pkg" || log 'WARNING: could not prune the driver cache'
+}
+
 intel_do_install() {
   local pkg="${1:-$(intel_pkg_file)}" current unload_result driver
   driver="$(intel_driver)" || return 1
@@ -1210,8 +1341,8 @@ intel_do_install() {
   check_conflicting_plugins "$driver" || return 1
   package_matches "${pkg##*/}" "$driver" "$KERNEL_V" && package_ok "$pkg" || { log "ERROR: no verified $driver package for $KERNEL_V"; return 1; }
   current="$(installed_package "$driver")"
+  if [ "${2:-}" = stop-workloads ]; then intel_update_live "$driver" "$pkg" "$current"; return $?; fi
   if [ "$current" != "${pkg##*/}" ]; then
-    if [ "${2:-}" = stop-workloads ]; then stop_update_workloads intel || return 1; fi
     if intel_unload_stack "$driver"; then :
     else
       unload_result=$?

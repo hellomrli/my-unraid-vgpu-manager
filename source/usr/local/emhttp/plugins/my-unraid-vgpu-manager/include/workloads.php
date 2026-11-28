@@ -60,6 +60,12 @@ try {
                 }
                 if ($match) { $vms[] = $vm; break; }
             }
+            if ($stack === 'intel' && !in_array($vm, $vms, true)) {
+                $paths = $document->xpath('/domain/devices/graphics/gl[not(@enable="no")]/@rendernode | /domain/devices/video/model/acceleration[not(@accel3d="no")]/@rendernode');
+                foreach ($paths as $path) {
+                    if (workload_path_matches((string)$path, $nodes)) { $vms[] = $vm; break; }
+                }
+            }
         }
     }
     $containers = [];

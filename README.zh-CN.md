@@ -29,7 +29,7 @@ https://github.com/hellomrli/my-unraid-vgpu-manager/raw/master/my-unraid-vgpu-ma
 客户机需要兼容驱动。完成后页面应显示已加载驱动和虚拟设备；启用的设备重启后从校验缓存恢复。
 
 > [!IMPORTANT]
-> Intel 默认、推荐使用 i915。xe 为实验性驱动，必须手动选择并重启。测试切换前关闭 GPU 工作负载自动启动，确认实际驱动加载成功后再运行负载。
+> Intel 默认、推荐使用 i915。在 i915 和实验性 xe 之间切换，需要重启一次 **Unraid 宿主机**，只重启虚拟机不生效。测试切换前关闭 GPU 工作负载自动启动，确认实际驱动加载成功后再运行负载。
 
 ![使用隔离测试数据的驱动页，显示默认 i915 与 xe 选择器](docs/assets/drivers-zh.png)
 
@@ -38,6 +38,7 @@ https://github.com/hellomrli/my-unraid-vgpu-manager/raw/master/my-unraid-vgpu-ma
 ## 维护驱动与设备
 
 - 定时检查仅报告更新；显式更新可能停止相关负载，完成或失败后均需核查并手动启动。
+- 在当前内核上，NVIDIA 更新和同一 Intel 驱动的更新都可以在 GPU 释放后在线生效，无需重启 NAS。见[热更新及验证方法](docs/guide.zh-CN.md#驱动更新与-ccs0)。
 - 系统升级准备读取 `/boot/bzimage` 的待启动内核，只为启用的驱动栈预缓存。
 - NVIDIA、i915 和 xe 分别管理选择与缓存，不要手动同时安装两个 Intel 包。
 - 开机先离线恢复校验包，授权服务器请求可在阵列启动后继续。

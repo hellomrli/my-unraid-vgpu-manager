@@ -87,7 +87,11 @@ DL_URL="https://github.com/${REPO}/releases/download/$(release_tag "$SOURCE" "$T
 STAGE="$(mktemp -d "${PKGDIR}/.download.XXXXXX")" || exit 1
 trap 'rm -rf -- "$STAGE"' EXIT
 trap 'exit 1' HUP INT TERM
-bilingual "Downloading $PKG. Wait for verification before rebooting." "正在下载 $PKG，请等待校验完成后再重启。"
+if [ "$REFRESH" = true ] && [ "$TARGET_KERNEL" = "$KERNEL_V" ]; then
+  bilingual "Downloading $PKG. Verification alone does not change the running driver." "正在下载 $PKG。下载校验成功不代表运行中的驱动已更新。"
+else
+  bilingual "Downloading $PKG. Wait for verification before rebooting." "正在下载 $PKG，请等待校验完成后再重启。"
+fi
 # Background checks write to a log file; a progress meter would only fill it.
 PROGRESS=()
 [ "${VGPU_QUIET:-}" != 1 ] || PROGRESS=(--no-progress-meter)

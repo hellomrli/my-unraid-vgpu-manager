@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
   <!ENTITY name      "my-unraid-vgpu-manager">
   <!ENTITY author    "hellomrli">
-  <!ENTITY version   "2026.11.03">
+  <!ENTITY version   "2026.11.28">
   <!ENTITY launch    "Settings/my-unraid-vgpu-manager">
   <!ENTITY gitURL    "https://github.com/&author;/&name;/raw/master">
   <!ENTITY pluginURL "&gitURL;/&name;.plg">
-  <!ENTITY md5       "8151920dd9b6233a7200304de09554fe">
-  <!ENTITY sha256    "6c80ae20697ecc31802ff0780323903311944b2ee89c5e0a35ef71334ca6fc59">
+  <!ENTITY md5       "a27af25869ad82f363966f6024466775">
+  <!ENTITY sha256    "3ef0519741ec0ebd7c4de0983d4cbb8a0ad5ce90b4aaf22217764d0198bef981">
   <!ENTITY plugin    "/boot/config/plugins/&name;">
   <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
   <!ENTITY packages  "/boot/config/plugins/&name;/packages">
@@ -16,6 +16,14 @@
 <PLUGIN  name="&name;" author="&author;" version="&version;" launch="&launch;" pluginURL="&pluginURL;" min="7.2.3" support="https://github.com/&author;/&name;">
 
 <CHANGES>
+##2026.11.28
+- FIX: NVIDIA updates on the running kernel wait for busy modules and verify
+  the loaded and on-disk versions before restarting vGPU services or claiming success.
+- FIX: same-driver Intel live updates wait for GPU clients and module references
+  to drain, verify activation, and report persistent blockers without forcing an unload.
+- FIX: protect other GPUs before stopping workloads, recognize VM render nodes,
+  and restore the previous active VF count if module removal fails.
+
 ##2026.11.03
 - ADD: separate i915 / xe SR-IOV driver selection. i915 stays the default and
   recommendation; xe is clearly marked experimental in both languages.

@@ -29,7 +29,7 @@ Open **Settings → Unraid vGPU Manager**. Remove other plugins managing the sam
 Guest systems need compatible drivers. Expected result is a loaded driver and virtual devices on the page, with enabled devices restored from verified cache after reboot.
 
 > [!IMPORTANT]
-> i915 is the default and recommended Intel driver. xe is experimental and requires an explicit selection and reboot. Disable GPU workload autostart while testing a switch, then verify the loaded driver before starting workloads.
+> i915 is the default and recommended Intel driver. Switching between i915 and experimental xe requires one **Unraid host reboot**, not a VM restart. Disable GPU workload autostart while testing a switch, then verify the loaded driver before starting workloads.
 
 ![Driver tab with i915 default and xe selector, using isolated test data](docs/assets/drivers-en.png)
 
@@ -38,6 +38,7 @@ The preview shows the interface; it is not hardware certification. Both Intel pa
 ## Maintain drivers and devices
 
 - Driver checks report availability; explicit updates may stop affected workloads, which need manual restart.
+- On the running kernel, NVIDIA and same-driver Intel updates can load without rebooting the host if the GPU is free. See [live update and verification](docs/guide.md#driver-updates-and-ccs0).
 - OS upgrade preparation reads the kernel actually staged in `/boot/bzimage` and caches only enabled stacks.
 - NVIDIA, i915 and xe keep separate selection and cache state. Do not manually co-install both Intel packages.
 - Boot restoration uses verified cached packages before array startup; licensing may continue after the array starts.
