@@ -6,8 +6,8 @@
   <!ENTITY launch    "Settings/my-unraid-vgpu-manager">
   <!ENTITY gitURL    "https://github.com/&author;/&name;/raw/master">
   <!ENTITY pluginURL "&gitURL;/&name;.plg">
-  <!ENTITY md5       "f25ca6ebed3cb0c3a9f58420b42bc377">
-  <!ENTITY sha256    "25fd21e929a045846245db919d21a938166fe0b902140685866461d70fb4c581">
+  <!ENTITY md5       "e7a8c1b103888d359c52a9d5cdb31505">
+  <!ENTITY sha256    "d4369760cb0db570fe96d802e9bb5f8ebfdec7fe7fec6d3621ce79e2a504a40d">
   <!ENTITY plugin    "/boot/config/plugins/&name;">
   <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
   <!ENTITY packages  "/boot/config/plugins/&name;/packages">
@@ -20,8 +20,10 @@
 - FIX: keep Intel i915/xe module max_vfs fixed at 7 while using the configured
   VF count only for sriov_numvfs, so lowering VFs (or setting 0) no longer caps
   sriov_totalvfs after a reboot or prevents raising the count later.
+- ADD: show a reboot reminder on the Intel tab when an already loaded module
+  still runs with max_vfs below 7 after upgrading.
 - TEST: cover lowered and zero VF counts across reboot, legacy max_vfs=N
-  config migration on restore, and xe activation.
+  config migration on restore, xe activation and the low-max_vfs page notice.
 
 ##2026.11.28
 - FIX: NVIDIA updates on the running kernel wait for busy modules and verify

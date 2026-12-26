@@ -337,6 +337,19 @@ class IntelSelectionTests(unittest.TestCase):
         self.assertEqual((pf / 'sriov_totalvfs').read_text().strip(), '7')
         self.assertEqual((pf / 'sriov_numvfs').read_text().strip(), '3')
 
+    def test_page_warns_when_loaded_max_vfs_is_below_7_until_reboot(self):
+        self.enable()
+        max_vfs = self.box.root / 'sys/module/i915/parameters/max_vfs'
+        self.assertNotIn('id="intel-max-vfs-reboot"', self.ok(self.box.page()).stdout)
+        max_vfs.write_text('3')
+        page_zh = self.ok(self.box.page()).stdout
+        self.assertIn('id="intel-max-vfs-reboot"', page_zh)
+        self.assertIn('max_vfs 为 3', page_zh)
+        self.box.locale('en')
+        page_en = self.ok(self.box.page()).stdout
+        self.assertIn('id="intel-max-vfs-reboot"', page_en)
+        self.assertIn('Loaded module max_vfs is 3', page_en)
+
 
 if __name__ == '__main__':
     unittest.main()
