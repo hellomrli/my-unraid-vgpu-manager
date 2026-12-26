@@ -68,6 +68,7 @@ $intel_base = $intel_pf ? "/sys/bus/pci/devices/$intel_pf" : '';
 $intel_pf_driver = $intel_base ? basename((string)@readlink("$intel_base/driver")) : '';
 $intel_loaded = in_array($intel_pf_driver, ['i915','xe'], true) && is_dir("/sys/module/$intel_pf_driver");
 $intel_sriov = $intel_loaded && is_file("/sys/module/$intel_pf_driver/parameters/max_vfs");
+$intel_max_vfs = $intel_sriov ? vgpu_read("/sys/module/$intel_pf_driver/parameters/max_vfs") : '';
 $intel_loaded_v = $intel_loaded ? $intel_pf_driver.' '.vgpu_read("/sys/module/$intel_pf_driver/version") : '';
 $intel_ccs_current = $intel_loaded ? vgpu_read("/sys/module/$intel_pf_driver/parameters/xelp_enable_ccs") : '';
 $intel_vfs = $intel_base ? vgpu_read("$intel_base/sriov_numvfs") : '';
@@ -359,6 +360,9 @@ foreach (['Profile','Type','Framebuffer','Displays','Max resolution','FRL','Free
 <?php else: ?>
   <?php if (vgpu_setting('intel_pending_reboot') === 'true'): ?>
   <div class="vgpu-banner warn" id="intel-reboot-required"><?= vgpu_e('Intel SR-IOV is installed for the next boot. Reboot to replace the busy stock driver and activate VFs.') ?></div>
+  <?php endif; ?>
+  <?php if ($intel_sriov && ctype_digit($intel_max_vfs) && (int)$intel_max_vfs < 7): ?>
+  <div class="vgpu-banner warn" id="intel-max-vfs-reboot"><?= vgpu_e('Loaded module max_vfs is {current}, below the plugin setting (7). Reboot the host to restore up to 7 supported VFs.', ['current'=>$intel_max_vfs]) ?></div>
   <?php endif; ?>
   <div class="vgpu-panel">
     <h3><i class="fa fa-info-circle" aria-hidden="true"></i> <?= vgpu_e('Intel SR-IOV status') ?></h3>
