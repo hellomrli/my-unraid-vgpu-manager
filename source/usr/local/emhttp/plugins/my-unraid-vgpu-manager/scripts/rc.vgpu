@@ -44,6 +44,7 @@ XML_OVERRIDE="${USERCFG}/vgpuConfig.xml"
 XML_TARGET="/usr/share/nvidia/vgpu/vgpuConfig.xml"
 TYPES_TIMEOUT=60
 GPU_RELEASE_RETRIES=5
+INTEL_MAX_VFS=7
 
 log() {
   logger -t "${PLUGIN}" -- "$*"
@@ -911,11 +912,8 @@ intel_ccs_supported() {
 }
 
 intel_config_text() {
-  local driver="$1" max_vfs ccs='' pf device other
+  local driver="$1" max_vfs="$INTEL_MAX_VFS" ccs='' pf device other
   valid_intel_driver "$driver" || return 1
-  max_vfs="$(setting intel_vf_number)"
-  [ -n "$max_vfs" ] || max_vfs=7
-  [[ "$max_vfs" =~ ^[0-9]{1,2}$ ]] && [ "$((10#$max_vfs))" -le 63 ] || return 1
   if intel_ccs_supported "$driver"; then
     if [ "$(setting intel_xelp_enable_ccs)" = false ]; then ccs=' xelp_enable_ccs=0'; else ccs=' xelp_enable_ccs=1'; fi
   fi
@@ -961,7 +959,7 @@ intel_set_ccs() {
 }
 
 intel_load_module() {
-  local driver="${1:-$(intel_driver)}" max_vfs owner pf device other
+  local driver="${1:-$(intel_driver)}" max_vfs="$INTEL_MAX_VFS" vf_num owner pf device other
   local -a args=()
   valid_intel_driver "$driver" && check_conflicting_plugins "$driver" || return 1
   if [ -n "$(installed_package i915)" ] && [ -n "$(installed_package xe)" ]; then
@@ -973,8 +971,8 @@ intel_load_module() {
     log "ERROR: Intel PF is bound to $owner, not $driver. Check boot options and reboot; no other driver will be unloaded."
     return 1
   fi
-  max_vfs="$(setting intel_vf_number)"
-  [ -n "${max_vfs}" ] || max_vfs="7"
+  vf_num="$(setting intel_vf_number)"
+  [ -n "${vf_num}" ] || vf_num="$max_vfs"
   intel_write_config "$driver" || return 1
   args=(max_vfs="$max_vfs")
   if [ "$driver" = i915 ]; then args=(enable_guc=3 "${args[@]}")
@@ -1020,7 +1018,7 @@ intel_load_module() {
     sleep 3
   fi
   [ -f "/sys/module/$driver/parameters/max_vfs" ] || { log "ERROR: loaded $driver is not the SR-IOV module"; return 1; }
-  if intel_has_gpu; then intel_set_vfs "${2:-$max_vfs}" nosave || return 1; fi
+  if intel_has_gpu; then intel_set_vfs "${2:-$vf_num}" nosave || return 1; fi
   return 0
 }
 

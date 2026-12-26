@@ -203,8 +203,8 @@ class IntelSelectionTests(unittest.TestCase):
         self.enable(); self.queue()
         self.box.read_state(); self.box.state['ccs_supported'] = True; self.box.write_state()
         self.ok(self.box.rc('intel_set_ccs','false'))
-        self.assertIn('options xe max_vfs=1 xelp_enable_ccs=0', self.config().read_text())
-        self.assertIn('options i915 enable_guc=3 max_vfs=1 xelp_enable_ccs=0', self.config(True).read_text())
+        self.assertIn('options xe max_vfs=7 xelp_enable_ccs=0', self.config().read_text())
+        self.assertIn('options i915 enable_guc=3 max_vfs=7 xelp_enable_ccs=0', self.config(True).read_text())
         self.assertEqual(self.box.read_settings()['intel_pending_driver'], 'xe')
 
     def test_upgrade_prepares_pending_target_not_current_driver(self):
@@ -276,6 +276,66 @@ class IntelSelectionTests(unittest.TestCase):
         self.assertIn('i915 loaded-old-sriov',page)
         self.assertIn('new-on-disk-sriov',page)
         self.assertNotIn('i915 new-on-disk-sriov',page)
+
+    def test_vf_count_keeps_max_vfs_at_7_across_reboot_and_allows_increasing_again(self):
+        self.enable()
+        pf = self.box.root / 'sys/bus/pci/devices/0000:03:00.0'
+        self.ok(self.box.rc('intel_set_vfs', '3'))
+        self.assertEqual(self.box.read_settings()['intel_vf_number'], '3')
+        for runtime in (False, True):
+            text = self.config(runtime).read_text()
+            self.assertIn('options i915 enable_guc=3 max_vfs=7', text)
+            self.assertNotIn('max_vfs=3', text)
+        self.box.reboot()
+        (pf / 'sriov_numvfs').write_text('0')
+        before = len(self.box.events('modprobe'))
+        self.ok(self.box.rc('ensure'))
+        calls = [e[1] for e in self.box.events('modprobe')[before:] if e[1][0] == 'i915']
+        self.assertTrue(any('max_vfs=7' in args for args in calls))
+        self.assertEqual((pf / 'sriov_totalvfs').read_text().strip(), '7')
+        self.assertEqual((pf / 'sriov_numvfs').read_text().strip(), '3')
+        self.ok(self.box.rc('intel_set_vfs', '7'))
+        self.assertEqual((pf / 'sriov_numvfs').read_text().strip(), '7')
+
+    def test_zero_vf_count_keeps_max_vfs_at_7_after_reboot(self):
+        self.enable()
+        pf = self.box.root / 'sys/bus/pci/devices/0000:03:00.0'
+        self.ok(self.box.rc('intel_set_vfs', '0'))
+        self.assertIn('options i915 enable_guc=3 max_vfs=7', self.config().read_text())
+        self.box.reboot()
+        (pf / 'sriov_numvfs').write_text('0')
+        self.ok(self.box.rc('ensure'))
+        self.assertEqual((pf / 'sriov_totalvfs').read_text().strip(), '7')
+        self.assertEqual((pf / 'sriov_numvfs').read_text().strip(), '0')
+        self.ok(self.box.rc('intel_set_vfs', '3'))
+        self.assertEqual((pf / 'sriov_numvfs').read_text().strip(), '3')
+
+    def test_restore_migrates_legacy_reduced_max_vfs_config_while_keeping_vf_count(self):
+        self.enable()
+        self.box.settings(intel_vf_number='3')
+        for runtime in (False, True):
+            self.config(runtime).write_text('blacklist i915\noptions xe force_probe=!4680\noptions i915 enable_guc=3 max_vfs=3\n')
+        self.ok(self.box.rc('restore'))
+        for runtime in (False, True):
+            text = self.config(runtime).read_text()
+            self.assertIn('options i915 enable_guc=3 max_vfs=7', text)
+            self.assertNotIn('max_vfs=3', text)
+        self.assertEqual(self.box.read_settings()['intel_vf_number'], '3')
+
+    def test_xe_activation_keeps_max_vfs_at_7_while_creating_configured_vf_count(self):
+        self.enable()
+        self.ok(self.box.rc('intel_set_vfs', '3'))
+        self.queue('xe')
+        self.assertIn('options xe max_vfs=7', self.config().read_text())
+        self.box.reboot()
+        pf = self.box.root / 'sys/bus/pci/devices/0000:03:00.0'
+        (pf / 'sriov_numvfs').write_text('0')
+        before = len(self.box.events('modprobe'))
+        self.ok(self.box.rc('ensure'))
+        calls = [e[1] for e in self.box.events('modprobe')[before:] if e[1][0] == 'xe']
+        self.assertTrue(any('max_vfs=7' in args for args in calls))
+        self.assertEqual((pf / 'sriov_totalvfs').read_text().strip(), '7')
+        self.assertEqual((pf / 'sriov_numvfs').read_text().strip(), '3')
 
 
 if __name__ == '__main__':

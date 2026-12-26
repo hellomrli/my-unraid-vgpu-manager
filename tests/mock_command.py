@@ -130,10 +130,14 @@ if command in ('modprobe', 'rmmod'):
             if name == 'nvidia': (target / 'version').write_text(state.get('load_version_override') or state.get('nvidia_disk_version', '535.309.01'))
             if name in ('i915','xe'):
                 (target / 'parameters').mkdir(exist_ok=True)
-                (target / 'parameters/max_vfs').write_text('7')
+                max_vfs = next((a.split('=', 1)[1] for a in args if a.startswith('max_vfs=')), None)
+                (target / 'parameters/max_vfs').write_text(max_vfs if max_vfs is not None else '7')
                 (target / 'version').write_text(state.get('load_version_override') or state.get('xe_disk_version' if name == 'xe' else 'intel_disk_version','mock-sriov'))
                 for dev in sorted(Path('/sys/bus/pci/devices').iterdir()):
                     if not (dev/'sriov_totalvfs').exists() or (dev/'driver').is_symlink(): continue
+                    if max_vfs is not None and max_vfs.isdigit():
+                        hw_total = int(state.setdefault('hw_totalvfs', {}).setdefault(dev.name, (dev/'sriov_totalvfs').read_text().strip() or '7'))
+                        (dev/'sriov_totalvfs').write_text(str(min(int(max_vfs), hw_total)))
                     Path('/sys/bus/pci/drivers',name).mkdir(exist_ok=True)
                     (dev/'driver').symlink_to('../../drivers/'+name)
                     break

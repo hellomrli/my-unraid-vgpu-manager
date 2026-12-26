@@ -14,7 +14,7 @@ Open **Settings → Unraid vGPU Manager**. The page has three tabs:
 
 For NVIDIA, the shortest path is: install a driver on the Drivers tab, set the license server under License & Modules, add a vGPU from the profile list, then bind it to a VM. For Intel, install the driver, set the VF count, add the parameters shown on the page to your active Unraid boot entry, and pass a **VF** (never the PF) through to the VM.
 
-Only `intel_iommu=on iommu=pt` belongs in the recommended boot options. The plugin manages i915/xe `max_vfs`, `force_probe`, `xelp_enable_ccs` and i915 `enable_guc` through modprobe configuration. Remove duplicate options and both drivers from global boot blacklists, then reboot; the Intel tab reports conflicts. The opposite driver is excluded only for the managed PCI device ID, not globally unloaded or blacklisted. An i915 **first install** can defer activation when the stock driver is busy, without forcing console detachment. Updates to an enabled SR-IOV stack still abort when it is busy.
+Only `intel_iommu=on iommu=pt` belongs in the recommended boot options. The plugin manages i915/xe `max_vfs` (kept at `7` so the configured VF count only controls created `sriov_numvfs`), `force_probe`, `xelp_enable_ccs` and i915 `enable_guc` through modprobe configuration. Remove duplicate options and both drivers from global boot blacklists, then reboot; the Intel tab reports conflicts. The opposite driver is excluded only for the managed PCI device ID, not globally unloaded or blacklisted. An i915 **first install** can defer activation when the stock driver is busy, without forcing console detachment. Updates to an enabled SR-IOV stack still abort when it is busy.
 
 ## Usage example
 
